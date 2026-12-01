@@ -1,24 +1,26 @@
-# Project Idea Generator Agent
+# IT Infrastructure Project Idea Generator Agent
 
-A multi-agent AI application built with the **Google Agent Development Kit (ADK)** that turns raw interests, technical skills, and time constraints into scoped weekend coding projects—and exports the winning plan to disk.
+A multi-agent AI application built with the **Google Agent Development Kit (ADK)** that turns raw interests, known IT infrastructure platforms/tools, and time constraints into budget-friendly, scoped weekend lab or automation projects—and exports the winning plan to disk.
 
 ## Project Goal & Learning Roadmap
 
-This repository is a hands-on learning project designed to explore core agentic engineering concepts in Google ADK, progressing from a basic multi-agent pipeline to a guarded, tool-enabled system:
+This repository is a hands-on learning project designed to explore core agentic engineering concepts in Google ADK, progressing from a multi-agent orchestration pipeline to a guarded, skill-driven, tool-enabled system:
 
-1. **Multi-Agent Orchestration (`SequentialAgent` & `LlmAgent`):** Splitting reasoning across specialized agents (`profiler` → `brainstormer` → `critic`) using shared session state (`output_key`).
-2. **Modular Domain Expertise (`SkillToolset` & `SKILL.md`):** Loading reusable project-scoping rubrics and output templates on demand via progressive disclosure.
-3. **Actionable Tools (File Output):** Giving the agent a custom Python function tool to write the final MVP plan to a local Markdown file.
-4. **Usage & Cost Controls:** Enforcing per-agent token limits (`max_output_tokens`) and per-run model call caps (`max_llm_calls`).
-5. **Safety & Policy Guardrails:** Blocking hate speech via Gemini `SafetySetting` filters and validating inputs, outputs, and file paths with ADK lifecycle callbacks (`before_model_callback`, `after_model_callback`, `before_tool_callback`).
+1. **Conversational Routing (`LlmAgent` + `transfer_to_agent`):** Using a front-door `greeter_agent` to gather missing context before delegating execution to a backend workflow.
+2. **Deterministic & Iterative Orchestration (`SequentialAgent` & `LoopAgent`):** Combining a linear pipeline (`profiler` → `refinement_loop` → `planner`) with a bounded critique-and-revise loop (`max_iterations=2`) exited via `tool_context.actions.escalate = True`.
+3. **Shared Session State (`output_key` & Optional State `{var?}`):** Passing structured intermediate outputs (`user_profile`, `candidate_ideas`, `critique_feedback?`) across agents.
+4. **Actionable Tools (File Output):** Giving `planner_agent` a custom Python function tool to write the final MVP plan to a local Markdown file.
+5. **Usage & Cost Controls:** Enforcing per-agent token limits (`max_output_tokens`) and per-run model call caps (`max_llm_calls`).
+6. **Safety & Policy Guardrails:** Blocking hate speech via Gemini `SafetySetting` filters and validating inputs, outputs, and file paths with ADK lifecycle callbacks (`before_model_callback`, `after_model_callback`, `before_tool_callback`).
+7. **Modular Domain Expertise (`SkillToolset` & `SKILL.md`):** Loading reusable IT infrastructure scoping rubrics and Markdown templates on demand via progressive disclosure.
 
-## Target Architecture
+## Architecture
 
-The diagram below shows the core pipeline alongside the planned guardrail, skill, and file-output layers (dashed borders indicate upcoming milestones):
+The diagram below shows the implemented multi-agent workflow alongside the planned guardrail, skill, and file-output layers (dashed borders indicate upcoming milestones):
 
 ```mermaid
 flowchart TD
-    User(["User Prompt: Interests, Skills & Time"]) --> InputGuard
+    User(["User Prompt: Interests, Infra Stack & Time"]) --> InputGuard
 
     subgraph Guardrails["Guardrails & Usage Controls (Planned)"]
         InputGuard["before_model_callback<br/>Input validation & call-limit check"]
@@ -26,35 +28,49 @@ flowchart TD
         ToolGuard["before_tool_callback<br/>Restricts file writes to ./outputs/"]
     end
 
-    InputGuard --> Pipeline
+    InputGuard --> Greeter["root_agent: greeter_agent<br/>Welcomes user & gathers missing context"]
+    Greeter -->|"asks clarifying questions"| User
+    Greeter -->|"transfer_to_agent"| Pipeline
 
-    subgraph Pipeline["SequentialAgent: project_idea_generator"]
+    subgraph Pipeline["SequentialAgent: idea_pipeline"]
         direction TB
-        P["1. profiler_agent<br/>Extracts interests, tools & time budget"] -->|"output_key"| S1[("Session State:<br/>user_profile")]
-        S1 -->|"reads {user_profile}"| B["2. brainstormer_agent<br/>Generates 3 tailored project concepts"]
-        B -->|"output_key"| S2[("Session State:<br/>candidate_ideas")]
-        S1 -.->|"reads {user_profile}"| C["3. critic_agent<br/>Ranks fit, trims scope & writes MVP checklist"]
-        S2 -->|"reads {candidate_ideas}"| C
+        P["1. profiler_agent<br/>Extracts domains, infra platforms & time budget"] -->|"output_key"| S1[("Session State:<br/>user_profile")]
+
+        subgraph Loop["2. LoopAgent: refinement_loop (max_iterations=2)"]
+            direction TB
+            B["brainstormer_agent<br/>Generates/refines 3 budget IT infra ideas"] -->|"output_key"| S2[("Session State:<br/>candidate_ideas")]
+            S2 -->|"reads {candidate_ideas}"| C["critic_agent<br/>Checks profile fit & weekend scope"]
+            C -->|"fails check: output_key"| S3[("Session State:<br/>critique_feedback?")]
+            S3 -.->|"reads {critique_feedback?}"| B
+            C -->|"passes check: approve_ideas()"| Exit(["escalate = True<br/>Exit Loop"])
+        end
+
+        S1 -->|"reads {user_profile}"| B
+        S1 -.->|"reads {user_profile}"| C
+
+        Exit --> PL["3. planner_agent<br/>Ranks fit, trims scope & writes 4-step MVP checklist"]
+        S1 -.->|"reads {user_profile}"| PL
+        S2 -.->|"reads {candidate_ideas}"| PL
     end
 
     Pipeline -.->|"governed by"| Safety
-    C -.->|"loads rubric on demand"| Skills[("SkillToolset<br/>skills/mvp-scoper/SKILL.md")]
-    C -.->|"calls save_plan_to_file()"| ToolGuard
+    PL -.->|"loads rubric on demand"| Skills[("SkillToolset<br/>skills/infra-mvp-scoper/SKILL.md")]
+    PL -.->|"calls save_plan_to_file()"| ToolGuard
     ToolGuard -.-> OutputFile(["Saved Plan: ./outputs/project-plan.md"])
 ```
 
-### ADK Concepts & Components
+### Agent & Tool Roles
 
-| Capability | ADK Primitive / Setting | Status |
-| :--- | :--- | :--- |
-| **Workflow Orchestration** | `SequentialAgent` + `output_key` session state | Implemented |
-| **Agent Reasoning** | `LlmAgent` (`gemini-3.5-flash-lite`) | Implemented |
-| **Reusable Skills** | `SkillToolset` + `SKILL.md` (`references/` & `assets/`) | Planned |
-| **File Export Tool** | Custom Python `FunctionTool` writing `.md` files | Planned |
-| **Output Token Caps** | `GenerateContentConfig(max_output_tokens=...)` | Planned |
-| **LLM Call Limits** | `RunConfig(max_llm_calls=...)` / callback counter | Planned |
-| **Hate Speech Blocking** | `SafetySetting(category=HarmCategory.HARM_CATEGORY_HATE_SPEECH)` | Planned |
-| **Custom Guardrails** | `before_model_callback`, `after_model_callback`, `before_tool_callback` | Planned |
+| Component | Type | Responsibility | State / Action |
+| :--- | :--- | :--- | :--- |
+| **`greeter_agent`** (`root_agent`) | `LlmAgent` | Conversational entry point; asks for missing interests/tools or delegates once ready. | Transfers to `idea_pipeline` |
+| **`idea_pipeline`** | `SequentialAgent` | Orchestrates profiling, iterative refinement, and final MVP planning in sequence. | — |
+| **`profiler_agent`** | `LlmAgent` | Extracts domains, known IT infrastructure platforms/tools/hardware, and time budget. | Writes `user_profile` |
+| **`refinement_loop`** | `LoopAgent` | Runs `brainstormer_agent` and `critic_agent` up to 2 iterations until ideas pass review. | Exits on `escalate = True` |
+| **`brainstormer_agent`** | `LlmAgent` | Proposes 3 budget-conscious IT infrastructure ideas combining user interests/tools. | Writes `candidate_ideas` |
+| **`critic_agent`** | `LlmAgent` | Evaluates profile alignment and weekend feasibility; approves or emits revision notes. | Calls `approve_ideas` or writes `critique_feedback` |
+| **`approve_ideas`** | Python `FunctionTool` | Sets `tool_context.actions.escalate = True` to exit `refinement_loop` early. | Loop termination signal |
+| **`planner_agent`** | `LlmAgent` | Ranks the 3 approved ideas, strips scope creep, and produces a 4-step MVP checklist. | Final user response |
 
 ## Repository Structure
 
@@ -62,9 +78,10 @@ flowchart TD
 project-idea-generator-agent/
 ├── project_idea_generator/
 │   ├── __init__.py          # Exposes the agent package to the ADK runner
-│   ├── agent.py             # Defines sub-agents, guardrails, and root_agent
+│   ├── agent.py             # Defines sub-agents, loop, tools, and root_agent
 │   ├── skills/              # (Planned) SKILL.md rubrics and Markdown templates
 │   ├── tools/               # (Planned) Custom Python tools (e.g., Markdown export)
+│   ├── .env-example         # Template environment variables committed to Git
 │   └── .env                 # Local Gemini API configuration (excluded from Git)
 ├── outputs/                 # (Planned) Generated project plan Markdown files
 ├── .gitignore
@@ -94,7 +111,7 @@ project-idea-generator-agent/
    ```
 
 3. **Configure environment variables:**
-   Create `project_idea_generator\.env` and add your Gemini API key:
+   Copy `.env-example` to `project_idea_generator\.env` and add your Gemini API key:
    ```env
    GOOGLE_GENAI_USE_VERTEXAI=FALSE
    GOOGLE_API_KEY=your_gemini_api_key_here
@@ -102,7 +119,7 @@ project-idea-generator-agent/
 
 ### Running the Agent
 
-* **Interactive Web UI (recommended for inspecting session state and events):**
+* **Interactive Web UI (recommended for inspecting session state, transfers, and loop iterations):**
   ```powershell
   adk web
   ```
@@ -115,13 +132,14 @@ project-idea-generator-agent/
 
 ## Phased Build Roadmap
 
-* **Phase 1 — Core Multi-Agent Pipeline (Current)**
-  * [x] Set up repository, `.venv`, and `google-adk`.
-  * [x] Build 3-agent `SequentialAgent` (`profiler_agent` → `brainstormer_agent` → `critic_agent`).
+* **Phase 1 — Conversational Routing & Iterative Multi-Agent Pipeline (Complete)**
+  * [x] Set up repository, `.venv`, and `google-adk` using `gemini-3.5-flash-lite`.
+  * [x] Add `greeter_agent` (`root_agent`) for conversational intake and delegation (`transfer_to_agent`).
+  * [x] Build `idea_pipeline` (`SequentialAgent`) with `profiler_agent`, `refinement_loop` (`LoopAgent` + `approve_ideas` escalation), and `planner_agent`.
 * **Phase 2 — Tools & File Output**
-  * [ ] Create a custom Python tool `save_plan_to_markdown` to write the winning MVP checklist to `./outputs/`.
-* **Phase 3 — Guardrails, Safety & Limits**
+  * [ ] Create a custom Python tool `save_plan_to_markdown` for `planner_agent` to write the winning MVP checklist to `./outputs/`.
+* **Phase 3 — Guardrails, Safety & Usage Limits**
   * [ ] Add `GenerateContentConfig` with `max_output_tokens` and `HARM_CATEGORY_HATE_SPEECH` blocking.
-  * [ ] Add `before_model_callback` and `before_tool_callback` to enforce request limits and safe file paths.
+  * [ ] Add `before_model_callback` and `before_tool_callback` to enforce call limits and restrict file writes to `./outputs/`.
 * **Phase 4 — Agent Skills (`SKILL.md`)**
-  * [ ] Extract scoping criteria and output templates into a `SKILL.md` package loaded via `SkillToolset`.
+  * [ ] Extract IT infrastructure scoping criteria and output templates into a `SKILL.md` package loaded via `SkillToolset`.
