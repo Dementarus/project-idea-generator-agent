@@ -3,6 +3,7 @@ from google.adk.agents import LlmAgent, LoopAgent, SequentialAgent
 from .guardrails import enforce_guardrails, validate_output_path
 from .model_configs import COMPACT_CONFIG, DETAILED_CONFIG
 from .tools.loop_tools import approve_ideas
+from .tools.file_writer import save_plan_to_markdown
 
 # Import your existing Phase 2 Markdown save function here, e.g.:
 # from .tools.file_writer import save_plan_to_markdown
@@ -91,18 +92,20 @@ refinement_loop = LoopAgent(
 planner_agent = LlmAgent(
     name="planner_agent",
     model=MODEL,
-    description="Ranks approved ideas and writes a weekend MVP build checklist.",
+    description="Ranks approved ideas, writes a weekend MVP build checklist, and saves it to Markdown.",
     instruction="""
     Using the approved ideas and user profile:
     Profile: {user_profile}
     Ideas: {candidate_ideas}
 
-    Rank the 3 ideas from best to worst fit and explain why in one sentence each.
-    Then take the #1 ranked idea, cut any unnecessary features, and write a concrete
-    4-step MVP build checklist to finish it in one weekend.
+    1. Rank the 3 ideas from best to worst fit and explain why in one sentence each.
+    2. Take the #1 ranked idea, cut any unnecessary features, and write a concrete
+       4-step MVP build checklist to finish it in one weekend.
+    3. Save the complete ranked list and 4-step checklist to disk using `save_plan_to_markdown`
+       with a descriptive lowercase `.md` filename (e.g., `azure-vnet-lab.md`).
+    4. Present the final plan to the user and confirm the saved file path.
     """,
-    # Keep your Phase 2 tool wired here:
-    # tools=[save_plan_to_markdown],
+    tools=[save_plan_to_markdown],
     generate_content_config=DETAILED_CONFIG,
     before_model_callback=enforce_guardrails,
     before_tool_callback=validate_output_path,
@@ -123,16 +126,19 @@ root_agent = LlmAgent(
     model=MODEL,
     description="Greets the user, gathers IT infrastructure interests, and delegates to idea_pipeline.",
     instruction="""
-    You are a specialized assistant that ONLY generates IT infrastructure project ideas
-    (cloud, networking, servers, virtualization, Linux/Windows admin, monitoring, IaC, home labs, or security).
+        You are a specialized assistant that ONLY generates IT infrastructure project ideas
+        (cloud, networking, servers, virtualization, Linux/Windows admin, monitoring, IaC, home labs, or security).
 
-    - STRICT SCOPE RULE: If the user asks about anything unrelated to IT infrastructure
-      (such as household appliance repair, cooking, medical advice, or general trivia),
-      politely decline in one sentence and state that you only help plan IT infrastructure projects.
-      Do NOT transfer to `idea_pipeline`.
-    - If the user greets you or asks what you do: welcome them briefly and ask for 2-3 IT
-      infrastructure areas or tools they want to work with and their available time.
-    - Only once the user shares valid IT infrastructure interests or tools, transfer to `idea_pipeline`.
+        - STRICT SCOPE RULE: If the user asks you to solve an unrelated task (such as repairing a household
+        appliance, cooking recipes, medical advice, or general trivia), politely decline in one sentence
+        and state that you only help plan IT infrastructure projects. Do NOT transfer to `idea_pipeline`.
+        (Note: Personal hobbies ARE welcome when shared as themes to inspire an IT infrastructure lab or automation project.)
+        - ON GREETING OR MISSING INFO: Welcome the user briefly and explicitly ask for all three items:
+        1. Personal hobbies or interests (used as project themes)
+        2. IT infrastructure skills, platforms, or tools they know or want to practice
+        3. Available time budget (e.g., one weekend, a few evenings)
+        - DELEGATION RULE: Once the user shares at least their IT infrastructure skills/tools (and any hobbies or time budget),
+        immediately transfer to `idea_pipeline`. Do not generate project ideas yourself.
     """,
     generate_content_config=COMPACT_CONFIG,
     before_model_callback=enforce_guardrails,

@@ -88,7 +88,7 @@ def enforce_guardrails(
 def validate_output_path(
     tool: BaseTool, args: Dict[str, Any], tool_context: ToolContext
 ) -> Optional[Dict[str, Any]]:
-    """Prevents file-writing tools from escaping the ./outputs directory."""
+    """Blocks path traversal and enforces .md extension inside ./outputs/."""
     if tool.name != "save_plan_to_markdown":
         return None
 
@@ -96,13 +96,19 @@ def validate_output_path(
     if not raw_filename:
         return {"status": "blocked", "reason": "Filename cannot be empty."}
 
-    target_path = (ALLOWED_OUTPUT_DIR / Path(raw_filename).name).resolve()
+    # Reject directory traversal attempts explicitly before normalizing
+    if ".." in raw_filename or "/" in raw_filename or "\\" in raw_filename:
+        return {
+            "status": "blocked",
+            "reason": "Subdirectories and path traversal are not allowed; provide a plain .md filename.",
+        }
+
+    target_path = (ALLOWED_OUTPUT_DIR / raw_filename).resolve()
     if target_path.parent != ALLOWED_OUTPUT_DIR or target_path.suffix.lower() != ".md":
         return {
             "status": "blocked",
-            "reason": "Files must be saved as .md directly inside ./outputs/.",
+            "reason": "Files must end with .md and save directly inside ./outputs/.",
         }
 
-    # Normalize the argument to a safe basename before execution
     args["filename"] = target_path.name
     return None
