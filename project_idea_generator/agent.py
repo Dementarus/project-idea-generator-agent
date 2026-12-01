@@ -1,18 +1,16 @@
 from google.adk.agents import LlmAgent, LoopAgent, SequentialAgent
-from google.adk.tools.tool_context import ToolContext
+
+from .guardrails import enforce_guardrails, validate_output_path
+from .model_configs import COMPACT_CONFIG, DETAILED_CONFIG
+from .tools.loop_tools import approve_ideas
+
+# Import your existing Phase 2 Markdown save function here, e.g.:
+# from .tools.file_writer import save_plan_to_markdown
 
 MODEL = "gemini-3.5-flash-lite"
 
-
-# Tool used by critic_agent to signal that all candidate ideas are ready and exit the loop.
-def approve_ideas(tool_context: ToolContext) -> str:
-    """Call this tool ONLY when all 3 candidate ideas match the user's interests and fit a weekend scope."""
-    tool_context.actions.escalate = True
-    return "Ideas approved. Exiting refinement loop."
-
-
 # 1. Profiler Agent: Reads the conversation and summarizes the user's interests,
-#    technical skills, and time budget into a structured profile (`user_profile`).
+#    IT infrastructure skills, and time budget into `user_profile` (uses compact config + guardrails).
 profiler_agent = LlmAgent(
     name="profiler_agent",
     model=MODEL,
@@ -24,11 +22,13 @@ profiler_agent = LlmAgent(
     - Time budget (default to a 1-weekend MVP if not stated)
     Output only those three bullet points.
     """,
+    generate_content_config=COMPACT_CONFIG,
+    before_model_callback=enforce_guardrails,
     output_key="user_profile",
 )
 
-# 2. Brainstormer Agent: Generates 3 IT infrastructure project ideas from `user_profile`
-#    (or revises them using `critique_feedback` on subsequent loop iterations).
+# 2. Brainstormer Agent: Generates 3 budget-friendly IT infrastructure project ideas from
+#    `user_profile`, or revises them using `critique_feedback` on later loop iterations.
 brainstormer_agent = LlmAgent(
     name="brainstormer_agent",
     model=MODEL,
@@ -47,11 +47,13 @@ brainstormer_agent = LlmAgent(
     2. Specific IT infrastructure platforms, APIs, or hardware involved
     3. Core data flow in 2 sentences
     """,
+    generate_content_config=DETAILED_CONFIG,
+    before_model_callback=enforce_guardrails,
     output_key="candidate_ideas",
 )
 
-# 3. Critic Agent: Checks whether all 3 ideas match the user's profile and scope.
-#    Calls `approve_ideas` to stop the loop if they pass, or writes feedback if any fail.
+# 3. Critic Agent: Checks whether all 3 ideas match the user's profile and time budget.
+#    Calls `approve_ideas` to exit the loop if they pass, or writes feedback if any fail.
 critic_agent = LlmAgent(
     name="critic_agent",
     model=MODEL,
@@ -70,6 +72,8 @@ critic_agent = LlmAgent(
       explaining which idea failed and how to simplify or refocus it.
     """,
     tools=[approve_ideas],
+    generate_content_config=COMPACT_CONFIG,
+    before_model_callback=enforce_guardrails,
     output_key="critique_feedback",
 )
 
@@ -82,8 +86,8 @@ refinement_loop = LoopAgent(
     max_iterations=2,
 )
 
-# 5. Planner Agent: Ranks the final 3 ideas by fit and turns the #1 pick
-#    into a focused 4-step MVP build checklist.
+# 5. Planner Agent: Ranks the final 3 ideas by fit and turns the #1 pick into a
+#    4-step weekend MVP checklist (with guardrails and output-path validation for file tools).
 planner_agent = LlmAgent(
     name="planner_agent",
     model=MODEL,
@@ -97,6 +101,11 @@ planner_agent = LlmAgent(
     Then take the #1 ranked idea, cut any unnecessary features, and write a concrete
     4-step MVP build checklist to finish it in one weekend.
     """,
+    # Keep your Phase 2 tool wired here:
+    # tools=[save_plan_to_markdown],
+    generate_content_config=DETAILED_CONFIG,
+    before_model_callback=enforce_guardrails,
+    before_tool_callback=validate_output_path,
 )
 
 # 6. Idea Pipeline: Orchestrates the end-to-end workflow in order:
@@ -108,17 +117,24 @@ idea_pipeline = SequentialAgent(
 )
 
 # 7. Root / Greeter Agent: Entry point for the conversation. Welcomes the user,
-#    gathers initial interests/skills if missing, and hands off to `idea_pipeline`.
+#    enforces the IT infrastructure topic boundary, and hands off to `idea_pipeline`.
 root_agent = LlmAgent(
     name="greeter_agent",
     model=MODEL,
-    description="Greets the user, gathers their interests and constraints, and delegates to idea_pipeline.",
+    description="Greets the user, gathers IT infrastructure interests, and delegates to idea_pipeline.",
     instruction="""
-    You are a friendly front-door assistant for an IT infrastructure project idea generator.
-    - If the user greets you, asks what you do, or hasn't shared any interests or skills yet:
-      welcome them briefly and ask for 2-3 hobbies/interests, tools they know, and how much time they have.
-    - Once the user shares at least one interest or technical skill, immediately transfer
-      to `idea_pipeline` so it can generate and scope project ideas. Do not brainstorm ideas yourself.
+    You are a specialized assistant that ONLY generates IT infrastructure project ideas
+    (cloud, networking, servers, virtualization, Linux/Windows admin, monitoring, IaC, home labs, or security).
+
+    - STRICT SCOPE RULE: If the user asks about anything unrelated to IT infrastructure
+      (such as household appliance repair, cooking, medical advice, or general trivia),
+      politely decline in one sentence and state that you only help plan IT infrastructure projects.
+      Do NOT transfer to `idea_pipeline`.
+    - If the user greets you or asks what you do: welcome them briefly and ask for 2-3 IT
+      infrastructure areas or tools they want to work with and their available time.
+    - Only once the user shares valid IT infrastructure interests or tools, transfer to `idea_pipeline`.
     """,
+    generate_content_config=COMPACT_CONFIG,
+    before_model_callback=enforce_guardrails,
     sub_agents=[idea_pipeline],
 )
