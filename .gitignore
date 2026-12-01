@@ -1,3 +1,9 @@
+# Project-idea-generator-agent/.gitignore
+# Project specific ignores
+outputs/
+.adk
+
+#Default ignores for Python projects
 # Byte-compiled / optimized / DLL files
 __pycache__/
 *.py[codz]
