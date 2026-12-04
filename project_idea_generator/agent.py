@@ -1,14 +1,21 @@
+from pathlib import Path
+
 from google.adk.agents import LlmAgent, LoopAgent, SequentialAgent
+from google.adk.skills import load_skill_from_dir
+from google.adk.tools.skill_toolset import SkillToolset
 
 from .guardrails import enforce_guardrails, validate_output_path
 from .model_configs import COMPACT_CONFIG, DETAILED_CONFIG
-from .tools.loop_tools import approve_ideas
 from .tools.file_writer import save_plan_to_markdown
-
-# Import your existing Phase 2 Markdown save function here, e.g.:
-# from .tools.file_writer import save_plan_to_markdown
+from .tools.loop_tools import approve_ideas
 
 MODEL = "gemini-3.5-flash-lite"
+
+# Load the IT infrastructure scoping skill from the repo's skills/ directory
+SKILL_DIR = Path(__file__).resolve().parent / "skills" / "infra-project-scoping"
+infra_scoping_skill = load_skill_from_dir(SKILL_DIR)
+infra_skill_toolset = SkillToolset(skills=[infra_scoping_skill])
+
 
 # 1. Profiler Agent: Reads the conversation and summarizes the user's interests,
 #    IT infrastructure skills, and time budget into `user_profile` (uses compact config + guardrails).
@@ -92,24 +99,23 @@ refinement_loop = LoopAgent(
 planner_agent = LlmAgent(
     name="planner_agent",
     model=MODEL,
-    description="Ranks approved ideas, writes a weekend MVP build checklist, and saves it to Markdown.",
+    description="Ranks approved ideas, applies the infra-project-scoping skill, and saves a weekend MVP build plan.",
     instruction="""
     Using the approved ideas and user profile:
     Profile: {user_profile}
     Ideas: {candidate_ideas}
 
-    1. Rank the 3 ideas from best to worst fit and explain why in one sentence each.
-    2. Take the #1 ranked idea, cut any unnecessary features, and write a concrete
-       4-step MVP build checklist to finish it in one weekend.
-    3. Save the complete ranked list and 4-step checklist to disk using `save_plan_to_markdown`
-       with a descriptive lowercase `.md` filename (e.g., `azure-vnet-lab.md`).
+    1. Load the `infra-project-scoping` skill and its `assets/mvp_plan_template.md` resource.
+    2. Rank the 3 ideas and build the 4-step weekend MVP checklist following the skill's rules and template.
+    3. Save the completed Markdown document using `save_plan_to_markdown` with a descriptive lowercase `.md` filename.
     4. Present the final plan to the user and confirm the saved file path.
     """,
-    tools=[save_plan_to_markdown],
+    tools=[infra_skill_toolset, save_plan_to_markdown],
     generate_content_config=DETAILED_CONFIG,
     before_model_callback=enforce_guardrails,
     before_tool_callback=validate_output_path,
 )
+
 
 # 6. Idea Pipeline: Orchestrates the end-to-end workflow in order:
 #    profile the user -> refine ideas in a loop -> produce the final MVP plan.
